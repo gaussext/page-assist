@@ -1,80 +1,77 @@
-# Page Assist — Agent Guide
+# Page Assist — 代理指南
 
-## Commands
+## 命令
 
-| Command | Purpose |
-|---------|---------|
-| `bun install` | Install deps (requires Bun). `npm install` works if Bun fails. |
-| `bun dev` | Dev server for Chrome |
-| `bun dev:firefox` | Dev server for Firefox |
-| `bun run build` | Build for all 3 browsers sequentially (Chrome → Firefox → Edge) |
-| `bun run build:chrome` / `bun run build:firefox` / `bun run build:edge` | Single-browser build |
-| `bun run compile` | TypeScript type-check (`tsc --noEmit`), no bundling |
-| `bun run zip` | Package Chrome extension for store |
-| `bun run docs:dev` | Start VitePress docs dev server |
-| `bun run docs:build` | Build docs |
+| 命令 | 用途 |
+|------|------|
+| `bun install` | 安装依赖。`pnpm install` 也可用（CI 使用）。 |
+| `bun dev` | Chrome 开发服务器 |
+| `bun dev:firefox` | Firefox 开发服务器 |
+| `bun dev:edge` | Edge 开发服务器 |
+| `bun run build` | 依次构建全部 3 个浏览器（Chrome→Firefox→Edge） |
+| `bun run build:chrome/firefox/edge` | 单个浏览器构建 |
+| `bun run compile` | 仅类型检查（`tsc --noEmit`） |
+| `bun run zip` / `bun run zip:firefox` | 打包用于商店发布 |
+| `bun run docs:dev` / `bun run docs:build` | VitePress 文档 |
 
-Postinstall runs `wxt prepare` (generates `src/.wxt/`). Must run before `compile`.
+**postinstall** 执行 `wxt prepare`（生成 `src/.wxt/`），必须在 `compile` 之前运行。**无 lint、无测试命令。**
 
-## Framework & Toolchain
+**CI**（`.github/workflows/release.yml`）：使用 pnpm，通过 `v*` 标签或手动触发。执行 `pnpm install --frozen-lockfile`、`pnpm build`、`pnpm zip` + `pnpm zip:firefox`。
 
-- **WXT v0.19.6** — browser extension framework (Vite-based). Config in `wxt.config.ts`.
-- **React 18 + TypeScript 5.3 + Tailwind CSS + Ant Design**.
-- Input format: **no semicolons, double quotes, no trailing commas** (Prettier, checked via `@plasmohq/prettier-plugin-sort-imports`). **No ESLint**.
-- **No test framework or test scripts** — there are no automated tests in this repo.
-- `rollupOptions.external: ["langchain", "@langchain/community"]` — these are not bundled.
-- `resolutions` pins `@langchain/core` to `^1.1.31`.
+## 工具链与约定
 
-## Architecture
+- **WXT v0.19.6** — 浏览器扩展框架（基于 Vite）。配置在 `wxt.config.ts`。
+- **React 18 + TypeScript 5.3 + Tailwind CSS（JIT，`class` 暗色模式）+ Ant Design**。
+- 格式：**无分号、双引号、无尾随逗号**（Prettier + `@plasmohq/prettier-plugin-sort-imports`）。插件强制导入顺序：`@plasmohq/` → `~`（WXT 根目录）→ `./` 或 `../`。`importOrderSeparation: true`、`importOrderSortSpecifiers: true`。
+- 路径别名：`@/` → `src/`，`~/` → WXT 根目录（同 `src/`）。
+- `tsconfig.json` 继承 `./.wxt/tsconfig.json`，且 `strict: false`。
+- `rollupOptions.external: ["langchain", "@langchain/community"]` — 不打包。
+- `resolutions` 锁定 `@langchain/core` 为 `^1.1.31`。
+- package.json 的 `version`（1.0.9）与 manifest 的 `version`（1.5.67）不同 — 发布时需保持同步。
+- 键盘快捷键：`Ctrl+Shift+L`（Web UI）、`Ctrl+Shift+Y`（侧边栏）。
 
-### Dual entrypoints (Chrome vs Firefox)
+## 架构
 
-Controlled by `TARGET` env var in `wxt.config.ts`:
+### 双浏览器入口
 
-```
-entrypointsDir = TARGET === "firefox" ? "entries-firefox" : "entries"
-```
+`entrypointsDir` 根据 `TARGET=firefox` 切换 `src/entries/`（Chrome MV3）和 `src/entries-firefox/`（Firefox MV2）。
 
-- `src/entries/` — Chrome MV3 entrypoints (background, options, sidepanel, content scripts)
-- `src/entries-firefox/` — Firefox MV2 entrypoints (same structure, API differences)
+Firefox 关键差异：使用 `sidebarAction.open()` 而非 `sidePanel`，无 `host_permissions`，MV2 需要 `webRequest`/`webRequestBlocking`，manifest 包含 `browser_specific_settings.gecko.id`。
 
-Key Firefox differences: `sidebarAction.open()` instead of `sidePanel`, no `host_permissions`, MV2 permissions include `webRequest`/`webRequestBlocking`, manifest includes `browser_specific_settings.gecko.id`.
+### 入口点
 
-### Entrypoints
+| 路径 | 作用 |
+|------|------|
+| `entries/background.ts` | 运行时消息、右键菜单、命令、MCP OAuth、模型拉取 |
+| `entries/options/` | 全页 Web UI（`/options.html`），MemoryRouter，挂载时运行数据库迁移 |
+| `entries/sidepanel/` | 侧边栏 UI |
+| `entries/*.content.ts` | YouTube 摘要、HuggingFace/Ollama 拉取 UI |
 
-| Entry | Path | Description |
-|-------|------|-------------|
-| Background | `entries/background.ts` | Runtime messages, context menus, commands, action clicks, MCP oauth, model pulls |
-| Options (Web UI) | `entries/options/` | Full-page Web UI (`/options.html`), route: `routes/option-*.tsx` |
-| Sidepanel | `entries/sidepanel/` | Sidebar UI, route: `routes/sidepanel-*.tsx` |
-| Content scripts | `entries/*.content.ts` | YouTube summarize, HuggingFace/Ollama model pull UIs |
+### 源码布局（src/）
 
-### Source layout (src/)
+| 目录 | 用途 |
+|------|------|
+| `services/` | 业务逻辑 — ollama、搜索、TTS、OCR、设置 |
+| `models/` | AI 模型集成 — ChatOllama、CustomChatOpenAI、ChatChromeAi 等 |
+| `store/` | Zustand 状态管理（4 个文件：index、model、option、webui） |
+| `db/` | 双层存储：Chrome storage（`db/index.ts`）+ Dexie 的 IndexedDB（`db/dexie/`）。迁移在 options 挂载时执行 |
+| `routes/` | React Router 路由定义（区分 chrome/firefox、options/sidepanel） |
+| `libs/` | MCP 客户端（`mcp/`）、向量存储、PDF 解析、导入/导出、OCR |
+| `chain/` | LangChain 链 — `chat-with-website.ts`、`chat-with-x.ts` |
+| `parser/` | 站点特定解析器 — amazon、twitter、wiki、google-docs/sheets、reader |
+| `loader/` | 文档加载器 — csv、docx、html、pdf、txt |
+| `components/` | React 组件 — Common、Option、Sidepanel、Layouts、MCP |
+| `web/` | 搜索引擎集成 |
+| `utils/` | 共享工具函数 — 模型工具、TTS、Markdown、文本分割、OCR |
+| `types/` | 共享类型定义（`index.ts`、`message.ts`） |
+| `i18n/` | 应用级 i18next 翻译（19 种语言，`.ts` 文件） |
+| `public/_locales/` | WXT/manifest 级别国际化 — Chrome Web Store 列表 |
 
-| Directory | Purpose |
-|-----------|---------|
-| `services/` | Business logic: ollama, search, TTS, OCR, app settings, action config |
-| `models/` | AI model integrations: ChatOllama, CustomChatOpenAI, ChatChromeAi, embeddings |
-| `store/` | Zustand stores (index, model, option, webui) |
-| `db/` | Dexie.js IndexedDB layer (chat, knowledge, vector, document, migrations) |
-| `routes/` | React Router route defs — separate chrome vs firefox, options vs sidepanel |
-| `libs/` | MCP client, PDF parsing, vector stores (PageAssistVectorStore, PAMemoryVectorStore), export/import, OCR |
-| `components/` | React UI components: Common, Option, Sidepanel, Layouts, MCP |
-| `i18n/` | i18next translations in `lang/` |
-| `hooks/` | Custom hooks (useDarkMode, etc.) |
-| `web/` | Web search engine integrations |
-| `utils/` | Shared utility functions |
-| `types/` | Shared type definitions |
+### 状态管理与路由
+- Zustand + TanStack React Query。
+- `MemoryRouter`（浏览器扩展限制 — 无 URL 导航）。
+- DB 迁移（`src/db/dexie/migration.ts`）在 options 页面挂载时执行。
 
-### Key runtime details
+## MCP（模型上下文协议）
 
-- Routing uses `MemoryRouter` (browser extension constraint — no URL navigation).
-- DB migrations (`src/db/dexie/migration.ts`) run on options page mount.
-- State: Zustand + TanStack React Query.
-- Build output goes to `build/`. Generated `.wxt/` is gitignored.
-
-## Style conventions
-
-- Import sort order (managed by Prettier plugin): `@plasmohq/` → `~` path aliases → relative `./` or `../`
-- Path alias: `@/` maps to `src/`, `~/` maps to WXT root (same as `src/`)
-- Tailwind classes with `dark:` variant via `class`-based dark mode toggle
+服务端：`src/libs/mcp/client.ts` + `http-client.ts`（远程服务器）。工具：`src/libs/mcp/tools/`（memory、web-fetch、web-search）。OAuth：`oauth-flow.ts` / `oauth.ts`。
